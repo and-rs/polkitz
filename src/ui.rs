@@ -147,9 +147,13 @@ impl App {
 				if self.cookie.as_ref() == Some(cookie) {
 					self.status = Some(retry_message.clone());
 					self.authenticating = false;
+					return Task::batch([
+						text_input::focus(text_input::Id::new("password")),
+						self.window
+							.map_or_else(Task::none, |id| window::resize(id, self.dialog_size())),
+					]);
 				}
-				self.window
-					.map_or_else(Task::none, |id| window::resize(id, self.dialog_size()))
+				Task::none()
 			}
 			Message::AgentDisconnected => {
 				tracing::error!("authentication agent disconnected");
@@ -177,8 +181,7 @@ impl App {
 						self.status = Some(gettext("Authenticating..."));
 					}
 				}
-				self.window
-					.map_or_else(Task::none, |id| window::resize(id, self.dialog_size()))
+				Task::none()
 			}
 			Message::Cancel | Message::Close(_) => {
 				if let Some(cookie) = &self.cookie {
@@ -311,13 +314,17 @@ impl App {
 			bottom: 0.0,
 			left: 28.0,
 		});
-		if let Some(status) = &self.status {
-			content = content
-				.push(input)
-				.push(text(status).size(13).color(colors.secondary_text));
-		} else {
-			content = content.push(input);
-		}
+		let status = self
+			.status
+			.clone()
+			.unwrap_or_else(|| gettext("Authentication failed. Please try again."));
+		content = content
+			.push(input)
+			.push(text(status).size(13).color(if self.status.is_some() {
+				colors.secondary_text
+			} else {
+				Color::TRANSPARENT
+			}));
 		let body = container(content).height(if measuring {
 			Length::Shrink
 		} else {
@@ -450,7 +457,7 @@ mod tests {
 		assert!(long.width > short.width);
 		assert!(long.height > short.height);
 		app.status = Some("Authentication failed. Please try again.".into());
-		assert!(app.dialog_size().height > long.height);
+		assert_eq!(app.dialog_size(), long);
 	}
 
 	fn start(app: &mut App, cookie: &str) {
