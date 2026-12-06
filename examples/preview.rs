@@ -47,9 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if agent_sender
                         .blocking_send(AuthenticationAgentEvent::AuthorizationRetry {
                             cookie: cookie.clone(),
-                            retry_message: Some(
-                                "Preview only: no authentication was attempted.".into(),
-                            ),
+                            retry_message: "Preview only: no authentication was attempted.".into(),
                         })
                         .is_err()
                     {

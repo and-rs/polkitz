@@ -11,8 +11,7 @@ pub enum AuthenticationUserEvent {
         password: String,
     },
 }
-
-#[derive(Clone, zeroize::ZeroizeOnDrop)]
+#[derive(Clone, Debug, zeroize::ZeroizeOnDrop)]
 pub enum AuthenticationAgentEvent {
     /// Agent has begun authentication.
     Started {
@@ -27,7 +26,7 @@ pub enum AuthenticationAgentEvent {
     /// The user provided a password, but it was incorrect.
     AuthorizationRetry {
         cookie: String,
-        retry_message: Option<String>,
+        retry_message: String,
     },
 }
 
@@ -46,38 +45,6 @@ impl Debug for AuthenticationUserEvent {
                 .debug_struct("ProvidedPassword")
                 .field("cookie", &cookie)
                 .field("username", &username)
-                .finish(),
-        }
-    }
-}
-
-impl Debug for AuthenticationAgentEvent {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Self::Started {
-                cookie,
-                message,
-                names,
-            } => f
-                .debug_struct("Started")
-                .field("cookie", &cookie)
-                .field("message", &message)
-                .field("names", &names)
-                .finish(),
-            Self::Canceled { cookie } => {
-                f.debug_struct("Canceled").field("cookie", &cookie).finish()
-            }
-            Self::AuthorizationSucceeded { cookie } => f
-                .debug_struct("AuthorizationSucceeded")
-                .field("cookie", &cookie)
-                .finish(),
-            Self::AuthorizationRetry {
-                cookie,
-                retry_message,
-            } => f
-                .debug_struct("AuthorizationRetry")
-                .field("cookie", &cookie)
-                .field("retry_message", &retry_message)
                 .finish(),
         }
     }

@@ -39,12 +39,6 @@ const REREGISTER_RETRY_DELAY_INITIAL: Duration = Duration::from_millis(250);
 /// the next event.
 const REREGISTER_MAX_ATTEMPTS: usize = 10;
 
-/// Result of racing a re-registration attempt against its timeout.
-enum ReregisterOutcome {
-    Done(Result<(), PolkitError>),
-    TimedOut,
-}
-
 async fn reregister<F, Fut>(mut register: F) -> bool
 where
     F: FnMut() -> Fut,
@@ -52,28 +46,21 @@ where
 {
     let mut retry_delay = REREGISTER_RETRY_DELAY_INITIAL;
     for attempt in 1..=REREGISTER_MAX_ATTEMPTS {
-        let outcome = futures_lite::future::race(
-            async { ReregisterOutcome::Done(register().await) },
-            async {
-                tokio::time::sleep(REREGISTER_TIMEOUT).await;
-                ReregisterOutcome::TimedOut
-            },
-        )
-        .await;
+        let outcome = tokio::time::timeout(REREGISTER_TIMEOUT, register()).await;
         match outcome {
-            ReregisterOutcome::Done(Ok(())) => {
+            Ok(Ok(())) => {
                 tracing::info!(attempt, "Reregistered as authentication agent.");
                 return true;
             }
             // A timed-out call may have registered before we stopped waiting.
-            ReregisterOutcome::Done(Err(err)) if err.to_string().contains("already exists") => {
+            Ok(Err(err)) if err.to_string().contains("already exists") => {
                 tracing::info!(attempt, "Agent was already registered.");
                 return true;
             }
-            ReregisterOutcome::Done(Err(err)) => {
+            Ok(Err(err)) => {
                 tracing::warn!(attempt, %err, "Failed to reregister.");
             }
-            ReregisterOutcome::TimedOut => {
+            Err(_) => {
                 tracing::warn!(attempt, "Reregistration attempt timed out.");
             }
         }

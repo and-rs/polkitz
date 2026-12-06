@@ -145,7 +145,7 @@ impl App {
                 ref retry_message,
             }) => {
                 if self.cookie.as_ref() == Some(cookie) {
-                    self.status = retry_message.clone();
+                    self.status = Some(retry_message.clone());
                     self.authenticating = false;
                 }
                 self.window
@@ -483,7 +483,7 @@ mod tests {
         drop(app.update(Message::Agent(
             AuthenticationAgentEvent::AuthorizationRetry {
                 cookie: "request".into(),
-                retry_message: Some("Try again".into()),
+                retry_message: "Try again".into(),
             },
         )));
         assert!(!app.authenticating);
@@ -507,7 +507,7 @@ mod tests {
         drop(app.update(Message::Agent(
             AuthenticationAgentEvent::AuthorizationRetry {
                 cookie: "old".into(),
-                retry_message: Some("stale".into()),
+                retry_message: "stale".into(),
             },
         )));
         drop(

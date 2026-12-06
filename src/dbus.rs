@@ -161,7 +161,7 @@ impl AuthenticationAgent {
                                     self.sender
                                         .send(AuthenticationAgentEvent::AuthorizationRetry {
                                             cookie: cookie.to_string(),
-                                            retry_message: Some(msg),
+                                            retry_message: msg,
                                         })
                                         .await
                                         .unwrap();
@@ -175,7 +175,7 @@ impl AuthenticationAgent {
                                 self.sender
                                     .send(AuthenticationAgentEvent::AuthorizationRetry {
                                         cookie: cookie.to_string(),
-                                        retry_message: Some(retry_msg),
+                                        retry_message: retry_msg,
                                     })
                                     .await
                                     .unwrap();
