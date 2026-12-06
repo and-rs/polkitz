@@ -1,14 +1,18 @@
 use std::sync::Arc;
 
 use gettextrs::gettext;
+use iced::advanced::{layout, widget::Tree};
 use iced::futures::stream;
-use iced::widget::{button, column, container, pick_list, row, text, text_input};
+use iced::widget::{Space, button, column, container, pick_list, row, text, text_input};
 use iced::{Border, Color, Element, Length, Subscription, Task, window};
 use tokio::sync::{Mutex, mpsc};
 use zeroize::Zeroize;
 
 use crate::config::{self, Colors};
 use crate::events::{AuthenticationAgentEvent, AuthenticationUserEvent};
+
+const MAX_DIALOG_WIDTH: f32 = 460.0;
+const MIN_INPUT_WIDTH: f32 = 200.0;
 
 struct App {
     sender: mpsc::Sender<AuthenticationUserEvent>,
@@ -116,7 +120,7 @@ impl App {
                     .or_else(|| names.first().cloned());
                 self.names = names.clone();
                 let (id, task) = window::open(window::Settings {
-                    size: iced::Size::new(460.0, 350.0),
+                    size: self.dialog_size(),
                     resizable: false,
                     exit_on_close_request: false,
                     platform_specific: window::settings::PlatformSpecific {
@@ -144,7 +148,8 @@ impl App {
                     self.status = retry_message.clone();
                     self.authenticating = false;
                 }
-                Task::none()
+                self.window
+                    .map_or_else(Task::none, |id| window::resize(id, self.dialog_size()))
             }
             Message::AgentDisconnected => {
                 tracing::error!("authentication agent disconnected");
@@ -172,7 +177,8 @@ impl App {
                         self.status = Some(gettext("Authenticating..."));
                     }
                 }
-                Task::none()
+                self.window
+                    .map_or_else(Task::none, |id| window::resize(id, self.dialog_size()))
             }
             Message::Cancel | Message::Close(_) => {
                 if let Some(cookie) = &self.cookie {
@@ -203,10 +209,35 @@ impl App {
     }
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
+        self.dialog(false)
+    }
+
+    fn dialog_size(&self) -> iced::Size {
+        let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+        ));
+        let dialog = self.dialog(true);
+        let widget = dialog.as_widget();
+        let mut tree = Tree::new(widget);
+        let limits = layout::Limits::new(
+            iced::Size::ZERO,
+            iced::Size::new(MAX_DIALOG_WIDTH, f32::INFINITY),
+        );
+        let size = widget.layout(&mut tree, &renderer, &limits).size();
+        iced::Size::new(size.width.ceil(), size.height.ceil())
+    }
+
+    fn dialog(&self, measuring: bool) -> Element<'_, Message> {
         let colors = self.colors;
         let mut input = text_input(&gettext("Password"), &self.password)
             .id(text_input::Id::new("password"))
             .secure(true)
+            .width(if measuring {
+                Length::Fixed(MIN_INPUT_WIDTH)
+            } else {
+                Length::Fill
+            })
             .padding(10)
             .style(move |_, status| text_input::Style {
                 background: colors.control.into(),
@@ -229,7 +260,7 @@ impl App {
                 .on_input(Message::Password)
                 .on_submit(Message::Confirm);
         }
-        let mut confirm = button(text(gettext("Confirm")))
+        let mut confirm = button(text(gettext("Authenticate")))
             .padding([9, 22])
             .style(move |_, status| button_style(colors, true, status));
         if !self.authenticating && self.selected.is_some() {
@@ -238,6 +269,10 @@ impl App {
         let mut content = column![
             text(gettext("Authentication Required"))
                 .size(21)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..iced::Font::DEFAULT
+                })
                 .color(colors.text),
             text(&self.message).size(14).color(colors.secondary_text),
             pick_list(
@@ -268,25 +303,52 @@ impl App {
                 selected_text_color: colors.accent_text,
                 selected_background: colors.accent.into(),
             }),
-            input,
-            row![
-                button(text(gettext("Cancel")))
-                    .padding([9, 22])
-                    .style(move |_, status| button_style(colors, false, status))
-                    .on_press(Message::Cancel),
-                confirm
-            ]
-            .spacing(10)
-            .align_y(iced::Alignment::Center),
         ]
         .spacing(14)
-        .padding(28);
+        .padding(iced::Padding {
+            top: 28.0,
+            right: 28.0,
+            bottom: 0.0,
+            left: 28.0,
+        });
         if let Some(status) = &self.status {
-            content = content.push(text(status).size(13).color(colors.secondary_text));
+            content = content
+                .push(input)
+                .push(text(status).size(13).color(colors.secondary_text));
+        } else {
+            content = content.push(input);
         }
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
+        let body = container(content).height(if measuring {
+            Length::Shrink
+        } else {
+            Length::Fill
+        });
+        let footer = row![
+            Space::with_width(if measuring {
+                Length::Shrink
+            } else {
+                Length::Fill
+            }),
+            button(text(gettext("Cancel")))
+                .padding([9, 22])
+                .style(move |_, status| button_style(colors, false, status))
+                .on_press(Message::Cancel),
+            confirm
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center)
+        .padding([16, 28]);
+        container(column![body, footer])
+            .width(if measuring {
+                Length::Shrink
+            } else {
+                Length::Fill
+            })
+            .height(if measuring {
+                Length::Shrink
+            } else {
+                Length::Fill
+            })
             .style(move |_| container::Style {
                 background: Some(colors.background.into()),
                 text_color: Some(colors.text),
@@ -308,6 +370,12 @@ impl App {
         Subscription::batch([
             Subscription::run_with_id("agent-events", events),
             window::close_requests().map(Message::Close),
+            iced::keyboard::on_key_press(|key, _| match key {
+                iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
+                    Some(Message::Cancel)
+                }
+                _ => None,
+            }),
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::ReloadColors),
         ])
     }
@@ -367,6 +435,22 @@ mod tests {
         let (sender, user_events) = mpsc::channel(32);
         let (_agent_sender, receiver) = mpsc::channel(32);
         (App::new(sender, receiver, Colors::default()), user_events)
+    }
+
+    #[test]
+    fn dialog_size_fits_content_and_wraps_long_prompts() {
+        let (mut app, _) = app();
+        app.message = "Authenticate".into();
+        let short = app.dialog_size();
+        app.message = "An application requires authorization. ".repeat(20);
+        let long = app.dialog_size();
+        assert!(short.width > 0.0 && short.height > 0.0);
+        assert!(short.width <= MAX_DIALOG_WIDTH);
+        assert!(long.width <= MAX_DIALOG_WIDTH);
+        assert!(long.width > short.width);
+        assert!(long.height > short.height);
+        app.status = Some("Authentication failed. Please try again.".into());
+        assert!(app.dialog_size().height > long.height);
     }
 
     fn start(app: &mut App, cookie: &str) {

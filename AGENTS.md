@@ -1,0 +1,1 @@
+- Do not recommend changes to the user's local environment or window manager configuration. Address application behavior in the project instead.
