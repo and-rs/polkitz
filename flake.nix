@@ -37,6 +37,7 @@
       default = craneLib.devShell {
         packages = with pkgs; [
           cargo
+          cargo-edit
           clippy
           rustc
           rustfmt
