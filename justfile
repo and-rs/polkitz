@@ -1,5 +1,11 @@
 default: test
 
+hooks:
+    prek install
+
+preview:
+    cargo run --locked --example preview
+
 test:
     cargo test --locked
 
