@@ -90,6 +90,53 @@ fn setup_tracing() -> Result<()> {
 fn main() -> Result<()> {
 	setup_tracing()?;
 
+	if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--renderer-worker")) {
+		return tokio::runtime::Runtime::new()?.block_on(supervise());
+	}
+
+	run_worker()
+}
+
+async fn supervise() -> Result<()> {
+	use tokio::signal::unix::{SignalKind, signal};
+
+	let executable = std::env::current_exe()?;
+	let mut terminate = signal(SignalKind::terminate())?;
+	let mut interrupt = signal(SignalKind::interrupt())?;
+	for backend in ["wgpu", "tiny-skia"] {
+		tracing::info!(backend, "starting authentication agent");
+		let mut child = tokio::process::Command::new(&executable)
+			.arg("--renderer-worker")
+			.env("ICED_BACKEND", backend)
+			.env("WGPU_BACKEND", "vulkan")
+			.kill_on_drop(true)
+			.spawn()
+			.wrap_err("failed to start authentication agent")?;
+		let status = tokio::select! {
+			biased;
+			_ = terminate.recv() => {
+				child.kill().await?;
+				return Ok(());
+			}
+			_ = interrupt.recv() => {
+				child.kill().await?;
+				return Ok(());
+			}
+			status = child.wait() => status?,
+		};
+		if status.success() {
+			return Ok(());
+		}
+		if backend == "wgpu" {
+			tracing::warn!(%status, "GPU agent stopped; retrying with software rendering");
+		} else {
+			eyre::bail!("software-rendered authentication agent stopped: {status}");
+		}
+	}
+	Ok(())
+}
+
+fn run_worker() -> Result<()> {
 	gettextrs::setlocale(gettextrs::LocaleCategory::LcAll, "");
 
 	let locale_path = std::env::var("POLKITZ_LOCALEDIR")
