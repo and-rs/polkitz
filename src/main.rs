@@ -131,6 +131,7 @@ fn main() -> Result<()> {
 
     let (agent_sender, agent_receiver) = channel::<AuthenticationAgentEvent>(32);
     let (user_sender, user_receiver) = channel::<AuthenticationUserEvent>(32);
+    let colors = config.colors;
 
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Runtime::new().expect("failed to start Tokio");
@@ -139,7 +140,7 @@ fn main() -> Result<()> {
             std::process::exit(1);
         }
     });
-    ui::run(user_sender, agent_receiver).map_err(|error| eyre::eyre!("{error}"))
+    ui::run(user_sender, agent_receiver, colors).map_err(|error| eyre::eyre!("{error}"))
 }
 
 async fn run_agent(

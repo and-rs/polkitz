@@ -1,3 +1,6 @@
+#[path = "../src/config.rs"]
+#[allow(dead_code)]
+mod config;
 #[path = "../src/events.rs"]
 #[allow(dead_code)]
 mod events;
@@ -48,6 +51,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    ui::run(user_sender, agent_receiver)?;
+    ui::run(user_sender, agent_receiver, config::load_colors()?)?;
     Ok(())
 }

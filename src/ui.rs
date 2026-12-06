@@ -3,10 +3,11 @@ use std::sync::Arc;
 use gettextrs::gettext;
 use iced::futures::stream;
 use iced::widget::{button, column, container, pick_list, row, text, text_input};
-use iced::{Element, Length, Subscription, Task, window};
+use iced::{Border, Color, Element, Length, Subscription, Task, window};
 use tokio::sync::{Mutex, mpsc};
 use zeroize::Zeroize;
 
+use crate::config::{self, Colors};
 use crate::events::{AuthenticationAgentEvent, AuthenticationUserEvent};
 
 struct App {
@@ -20,6 +21,8 @@ struct App {
     password: String,
     status: Option<String>,
     authenticating: bool,
+    colors: Colors,
+    config_error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -32,6 +35,7 @@ enum Message {
     Cancel,
     Close(window::Id),
     Opened(window::Id),
+    ReloadColors,
 }
 
 impl std::fmt::Debug for Message {
@@ -45,6 +49,7 @@ impl std::fmt::Debug for Message {
             Self::Cancel => f.write_str("Cancel"),
             Self::Close(id) => f.debug_tuple("Close").field(id).finish(),
             Self::Opened(id) => f.debug_tuple("Opened").field(id).finish(),
+            Self::ReloadColors => f.write_str("ReloadColors"),
         }
     }
 }
@@ -53,6 +58,7 @@ impl App {
     fn new(
         sender: mpsc::Sender<AuthenticationUserEvent>,
         receiver: mpsc::Receiver<AuthenticationAgentEvent>,
+        colors: Colors,
     ) -> Self {
         Self {
             sender,
@@ -65,6 +71,8 @@ impl App {
             password: String::new(),
             status: None,
             authenticating: false,
+            colors,
+            config_error: None,
         }
     }
 
@@ -108,7 +116,7 @@ impl App {
                     .or_else(|| names.first().cloned());
                 self.names = names.clone();
                 let (id, task) = window::open(window::Settings {
-                    size: iced::Size::new(450.0, 300.0),
+                    size: iced::Size::new(460.0, 350.0),
                     resizable: false,
                     exit_on_close_request: false,
                     platform_specific: window::settings::PlatformSpecific {
@@ -175,45 +183,115 @@ impl App {
                 self.close()
             }
             Message::Opened(_) => text_input::focus(text_input::Id::new("password")),
+            Message::ReloadColors => {
+                match config::load_colors() {
+                    Ok(colors) => {
+                        self.colors = colors;
+                        self.config_error = None;
+                    }
+                    Err(error) => {
+                        let error = format!("{error:#}");
+                        if self.config_error.as_ref() != Some(&error) {
+                            tracing::warn!(%error, "could not reload colors; keeping previous colors");
+                        }
+                        self.config_error = Some(error);
+                    }
+                }
+                Task::none()
+            }
         }
     }
 
     fn view(&self, _id: window::Id) -> Element<'_, Message> {
+        let colors = self.colors;
         let mut input = text_input(&gettext("Password"), &self.password)
             .id(text_input::Id::new("password"))
-            .secure(true);
+            .secure(true)
+            .padding(10)
+            .style(move |_, status| text_input::Style {
+                background: colors.control.into(),
+                border: Border {
+                    color: if status == text_input::Status::Focused {
+                        colors.accent
+                    } else {
+                        colors.border
+                    },
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                icon: colors.secondary_text,
+                placeholder: colors.secondary_text,
+                value: colors.text,
+                selection: colors.accent.scale_alpha(0.3),
+            });
         if !self.authenticating {
             input = input
                 .on_input(Message::Password)
                 .on_submit(Message::Confirm);
         }
-        let mut confirm = button(text(gettext("Confirm")));
+        let mut confirm = button(text(gettext("Confirm")))
+            .padding([9, 22])
+            .style(move |_, status| button_style(colors, true, status));
         if !self.authenticating && self.selected.is_some() {
             confirm = confirm.on_press(Message::Confirm);
         }
         let mut content = column![
-            text(gettext("Authentication Required")).size(24),
-            text(&self.message),
+            text(gettext("Authentication Required"))
+                .size(21)
+                .color(colors.text),
+            text(&self.message).size(14).color(colors.secondary_text),
             pick_list(
                 self.names.as_slice(),
                 self.selected.as_ref(),
                 Message::Identity
-            ),
+            )
+            .padding(10)
+            .style(move |_, _| pick_list::Style {
+                text_color: colors.text,
+                placeholder_color: colors.secondary_text,
+                handle_color: colors.secondary_text,
+                background: colors.control.into(),
+                border: Border {
+                    color: colors.border,
+                    width: 1.0,
+                    radius: 8.0.into()
+                },
+            })
+            .menu_style(move |_| iced::widget::overlay::menu::Style {
+                background: colors.control.into(),
+                border: Border {
+                    color: colors.border,
+                    width: 1.0,
+                    radius: 8.0.into()
+                },
+                text_color: colors.text,
+                selected_text_color: colors.accent_text,
+                selected_background: colors.accent.into(),
+            }),
             input,
             row![
-                button(text(gettext("Cancel"))).on_press(Message::Cancel),
+                button(text(gettext("Cancel")))
+                    .padding([9, 22])
+                    .style(move |_, status| button_style(colors, false, status))
+                    .on_press(Message::Cancel),
                 confirm
             ]
-            .spacing(12),
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
         ]
-        .spacing(16)
-        .padding(24);
+        .spacing(14)
+        .padding(28);
         if let Some(status) = &self.status {
-            content = content.push(text(status));
+            content = content.push(text(status).size(13).color(colors.secondary_text));
         }
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(colors.background.into()),
+                text_color: Some(colors.text),
+                ..Default::default()
+            })
             .into()
     }
 
@@ -230,6 +308,7 @@ impl App {
         Subscription::batch([
             Subscription::run_with_id("agent-events", events),
             window::close_requests().map(Message::Close),
+            iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::ReloadColors),
         ])
     }
 }
@@ -237,10 +316,47 @@ impl App {
 pub fn run(
     sender: mpsc::Sender<AuthenticationUserEvent>,
     receiver: mpsc::Receiver<AuthenticationAgentEvent>,
+    colors: Colors,
 ) -> iced::Result {
     iced::daemon("Authorize", App::update, App::view)
         .subscription(App::subscription)
-        .run_with(move || (App::new(sender, receiver), Task::none()))
+        .run_with(move || (App::new(sender, receiver, colors), Task::none()))
+}
+
+fn button_style(colors: Colors, primary: bool, status: button::Status) -> button::Style {
+    let background = if primary {
+        colors.accent
+    } else {
+        colors.control
+    };
+    let background = if status == button::Status::Disabled {
+        background.scale_alpha(0.5)
+    } else if status == button::Status::Hovered {
+        Color {
+            a: 0.85,
+            ..background
+        }
+    } else {
+        background
+    };
+    button::Style {
+        background: Some(background.into()),
+        text_color: if primary {
+            colors.accent_text
+        } else {
+            colors.text
+        },
+        border: Border {
+            color: if primary {
+                Color::TRANSPARENT
+            } else {
+                colors.border
+            },
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -250,7 +366,7 @@ mod tests {
     fn app() -> (App, mpsc::Receiver<AuthenticationUserEvent>) {
         let (sender, user_events) = mpsc::channel(32);
         let (_agent_sender, receiver) = mpsc::channel(32);
-        (App::new(sender, receiver), user_events)
+        (App::new(sender, receiver, Colors::default()), user_events)
     }
 
     fn start(app: &mut App, cookie: &str) {

@@ -1,0 +1,14 @@
+# Copy to ~/.config/polkitz/config.toml (or $XDG_CONFIG_HOME/polkitz/config.toml).
+# All fields are optional. Helper path changes require restarting Polkitz.
+# helper_path = "/usr/lib/polkit-1/polkit-agent-helper-1"
+# socket_path = "/run/polkit/agent-helper.socket"
+
+# Colors use #RRGGBB and reload automatically while Polkitz is running.
+[colors]
+background = "#f6f6f8"
+text = "#1d1d1f"
+secondary_text = "#69696e"
+control = "#ffffff"
+border = "#cdcdd2"
+accent = "#0071e3"
+accent_text = "#ffffff"
