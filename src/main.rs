@@ -41,243 +41,243 @@ const REREGISTER_MAX_ATTEMPTS: usize = 10;
 
 async fn reregister<F, Fut>(mut register: F) -> bool
 where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<(), PolkitError>>,
+	F: FnMut() -> Fut,
+	Fut: Future<Output = Result<(), PolkitError>>,
 {
-    let mut retry_delay = REREGISTER_RETRY_DELAY_INITIAL;
-    for attempt in 1..=REREGISTER_MAX_ATTEMPTS {
-        let outcome = tokio::time::timeout(REREGISTER_TIMEOUT, register()).await;
-        match outcome {
-            Ok(Ok(())) => {
-                tracing::info!(attempt, "Reregistered as authentication agent.");
-                return true;
-            }
-            // A timed-out call may have registered before we stopped waiting.
-            Ok(Err(err)) if err.to_string().contains("already exists") => {
-                tracing::info!(attempt, "Agent was already registered.");
-                return true;
-            }
-            Ok(Err(err)) => {
-                tracing::warn!(attempt, %err, "Failed to reregister.");
-            }
-            Err(_) => {
-                tracing::warn!(attempt, "Reregistration attempt timed out.");
-            }
-        }
-        if attempt < REREGISTER_MAX_ATTEMPTS {
-            tokio::time::sleep(retry_delay).await;
-            retry_delay = retry_delay.saturating_mul(2);
-        }
-    }
-    false
+	let mut retry_delay = REREGISTER_RETRY_DELAY_INITIAL;
+	for attempt in 1..=REREGISTER_MAX_ATTEMPTS {
+		let outcome = tokio::time::timeout(REREGISTER_TIMEOUT, register()).await;
+		match outcome {
+			Ok(Ok(())) => {
+				tracing::info!(attempt, "Reregistered as authentication agent.");
+				return true;
+			}
+			// A timed-out call may have registered before we stopped waiting.
+			Ok(Err(err)) if err.to_string().contains("already exists") => {
+				tracing::info!(attempt, "Agent was already registered.");
+				return true;
+			}
+			Ok(Err(err)) => {
+				tracing::warn!(attempt, %err, "Failed to reregister.");
+			}
+			Err(_) => {
+				tracing::warn!(attempt, "Reregistration attempt timed out.");
+			}
+		}
+		if attempt < REREGISTER_MAX_ATTEMPTS {
+			tokio::time::sleep(retry_delay).await;
+			retry_delay = retry_delay.saturating_mul(2);
+		}
+	}
+	false
 }
 
 fn setup_tracing() -> Result<()> {
-    let subscriber = tracing_subscriber::fmt()
-        .with_target(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .from_env_lossy()
-                .add_directive("[start_object_server]=debug".parse()?),
-        )
-        .finish();
-    tracing::subscriber::set_global_default(subscriber)?;
+	let subscriber = tracing_subscriber::fmt()
+		.with_target(false)
+		.with_env_filter(
+			tracing_subscriber::EnvFilter::builder()
+				.with_default_directive(LevelFilter::INFO.into())
+				.from_env_lossy()
+				.add_directive("[start_object_server]=debug".parse()?),
+		)
+		.finish();
+	tracing::subscriber::set_global_default(subscriber)?;
 
-    Ok(())
+	Ok(())
 }
 
 fn main() -> Result<()> {
-    setup_tracing()?;
+	setup_tracing()?;
 
-    gettextrs::setlocale(gettextrs::LocaleCategory::LcAll, "");
+	gettextrs::setlocale(gettextrs::LocaleCategory::LcAll, "");
 
-    let locale_path = std::env::var("POLKITZ_LOCALEDIR")
-        .unwrap_or_else(|_| std::env!("POLKITZ_DEFAULT_LOCALE_DIR").into());
+	let locale_path = std::env::var("POLKITZ_LOCALEDIR")
+		.unwrap_or_else(|_| std::env!("POLKITZ_DEFAULT_LOCALE_DIR").into());
 
-    bindtextdomain("polkitz", &locale_path)?;
-    textdomain("polkitz")?;
+	bindtextdomain("polkitz", &locale_path)?;
+	textdomain("polkitz")?;
 
-    let config: SystemConfig = SystemConfig::from_file()?;
+	let config: SystemConfig = SystemConfig::from_file()?;
 
-    let agent_helper = Path::new(&config.helper_path);
-    let agent_socket = Path::new(&config.socket_path);
+	let agent_helper = Path::new(&config.helper_path);
+	let agent_socket = Path::new(&config.socket_path);
 
-    ensure!(
-        agent_helper.exists() || agent_socket.exists(),
-        "Helper located at {} and socket located at {} do not exist.",
-        &agent_helper.display(),
-        &agent_socket.display()
-    );
+	ensure!(
+		agent_helper.exists() || agent_socket.exists(),
+		"Helper located at {} and socket located at {} do not exist.",
+		&agent_helper.display(),
+		&agent_socket.display()
+	);
 
-    if agent_socket.exists() {
-        tracing::info!("using agent socket at {}", &agent_socket.display());
-    } else {
-        tracing::info!("using agent helper at {}", &agent_helper.display());
-    }
+	if agent_socket.exists() {
+		tracing::info!("using agent socket at {}", &agent_socket.display());
+	} else {
+		tracing::info!("using agent helper at {}", &agent_helper.display());
+	}
 
-    let (agent_sender, agent_receiver) = channel::<AuthenticationAgentEvent>(32);
-    let (user_sender, user_receiver) = channel::<AuthenticationUserEvent>(32);
-    let colors = config.colors;
+	let (agent_sender, agent_receiver) = channel::<AuthenticationAgentEvent>(32);
+	let (user_sender, user_receiver) = channel::<AuthenticationUserEvent>(32);
+	let colors = config.colors;
 
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().expect("failed to start Tokio");
-        if let Err(error) = runtime.block_on(run_agent(config, agent_sender, user_receiver)) {
-            tracing::error!(%error, "authentication agent stopped");
-            std::process::exit(1);
-        }
-    });
-    ui::run(user_sender, agent_receiver, colors).map_err(|error| eyre::eyre!("{error}"))
+	std::thread::spawn(move || {
+		let runtime = tokio::runtime::Runtime::new().expect("failed to start Tokio");
+		if let Err(error) = runtime.block_on(run_agent(config, agent_sender, user_receiver)) {
+			tracing::error!(%error, "authentication agent stopped");
+			std::process::exit(1);
+		}
+	});
+	ui::run(user_sender, agent_receiver, colors).map_err(|error| eyre::eyre!("{error}"))
 }
 
 async fn run_agent(
-    config: SystemConfig,
-    agent_sender: mpsc::Sender<AuthenticationAgentEvent>,
-    user_receiver: mpsc::Receiver<AuthenticationUserEvent>,
+	config: SystemConfig,
+	agent_sender: mpsc::Sender<AuthenticationAgentEvent>,
+	user_receiver: mpsc::Receiver<AuthenticationUserEvent>,
 ) -> Result<()> {
-    let locale = std::env::var("LC_ALL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("LC_MESSAGES").ok().filter(|s| !s.is_empty()))
-        .or_else(|| std::env::var("LANG").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "C".to_string());
-    tracing::info!("Registering authentication agent with locale: {}", locale);
-    let subject_kind = "unix-session".to_string();
+	let locale = std::env::var("LC_ALL")
+		.ok()
+		.filter(|s| !s.is_empty())
+		.or_else(|| std::env::var("LC_MESSAGES").ok().filter(|s| !s.is_empty()))
+		.or_else(|| std::env::var("LANG").ok().filter(|s| !s.is_empty()))
+		.unwrap_or_else(|| "C".to_string());
+	tracing::info!("Registering authentication agent with locale: {}", locale);
+	let subject_kind = "unix-session".to_string();
 
-    let subject_details = HashMap::from([(
-        "session-id".to_string(),
-        Value::new(
-            std::env::var("XDG_SESSION_ID")
-                .context("Could not get XDG session id, make sure that it is set and try again.")?,
-        ),
-    )]);
-    let subject = Subject::new(subject_kind, subject_details);
+	let subject_details = HashMap::from([(
+		"session-id".to_string(),
+		Value::new(
+			std::env::var("XDG_SESSION_ID")
+				.context("Could not get XDG session id, make sure that it is set and try again.")?,
+		),
+	)]);
+	let subject = Subject::new(subject_kind, subject_details);
 
-    let agent = AuthenticationAgent::new(agent_sender, user_receiver, config.clone());
-    let connection = conn::Builder::system()?
-        .serve_at(constants::SELF_OBJECT_PATH, agent)?
-        .build()
-        .await?;
+	let agent = AuthenticationAgent::new(agent_sender, user_receiver, config.clone());
+	let connection = conn::Builder::system()?
+		.serve_at(constants::SELF_OBJECT_PATH, agent)?
+		.build()
+		.await?;
 
-    let proxy = AuthorityProxy::new(&connection).await?;
-    proxy
-        .register_authentication_agent(&subject, &locale, constants::SELF_OBJECT_PATH)
-        .await?;
+	let proxy = AuthorityProxy::new(&connection).await?;
+	proxy
+		.register_authentication_agent(&subject, &locale, constants::SELF_OBJECT_PATH)
+		.await?;
 
-    tracing::info!("Registered as authentication agent.");
+	tracing::info!("Registered as authentication agent.");
 
-    let mut owner_change_signal = proxy
-        .inner()
-        .receive_owner_changed()
-        .await
-        .context("Could not get the signal for owner change?")?;
-    while let Some(result) = owner_change_signal.next().await {
-        // if we can get a UniqueName out of the stream, then polkit has restarted for some reason & we should reregister
-        if result.is_some() {
-            tracing::info!(
-                "Polkit's owner has changed, assuming the process restarted and reregistering."
-            );
-            if !reregister(|| {
-                proxy.register_authentication_agent(&subject, &locale, constants::SELF_OBJECT_PATH)
-            })
-            .await
-            {
-                // Let the service manager restart an agent that cannot register.
-                tracing::error!(
-                    "Reregistration failed after {} attempts; exiting.",
-                    REREGISTER_MAX_ATTEMPTS
-                );
-                std::process::exit(1);
-            }
-        }
-    }
-    Err(eyre::eyre!("Polkit owner change stream ended"))
+	let mut owner_change_signal = proxy
+		.inner()
+		.receive_owner_changed()
+		.await
+		.context("Could not get the signal for owner change?")?;
+	while let Some(result) = owner_change_signal.next().await {
+		// if we can get a UniqueName out of the stream, then polkit has restarted for some reason & we should reregister
+		if result.is_some() {
+			tracing::info!(
+				"Polkit's owner has changed, assuming the process restarted and reregistering."
+			);
+			if !reregister(|| {
+				proxy.register_authentication_agent(&subject, &locale, constants::SELF_OBJECT_PATH)
+			})
+			.await
+			{
+				// Let the service manager restart an agent that cannot register.
+				tracing::error!(
+					"Reregistration failed after {} attempts; exiting.",
+					REREGISTER_MAX_ATTEMPTS
+				);
+				std::process::exit(1);
+			}
+		}
+	}
+	Err(eyre::eyre!("Polkit owner change stream ended"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::cell::Cell;
+	use super::*;
+	use std::cell::Cell;
 
-    #[tokio::test(start_paused = true)]
-    async fn reregister_stops_on_success_or_duplicate() {
-        for duplicate in [false, true] {
-            let calls = Cell::new(0);
-            assert!(
-                reregister(|| {
-                    calls.set(calls.get() + 1);
-                    async move {
-                        if duplicate {
-                            Err(PolkitError::Failed("already exists".into()))
-                        } else {
-                            Ok(())
-                        }
-                    }
-                })
-                .await
-            );
-            assert_eq!(calls.get(), 1);
-        }
-    }
+	#[tokio::test(start_paused = true)]
+	async fn reregister_stops_on_success_or_duplicate() {
+		for duplicate in [false, true] {
+			let calls = Cell::new(0);
+			assert!(
+				reregister(|| {
+					calls.set(calls.get() + 1);
+					async move {
+						if duplicate {
+							Err(PolkitError::Failed("already exists".into()))
+						} else {
+							Ok(())
+						}
+					}
+				})
+				.await
+			);
+			assert_eq!(calls.get(), 1);
+		}
+	}
 
-    #[tokio::test(start_paused = true)]
-    async fn reregister_retries_errors_and_resets_backoff() {
-        for _ in 0..2 {
-            let calls = Cell::new(0);
-            let started = tokio::time::Instant::now();
-            assert!(
-                reregister(|| {
-                    let attempt = calls.get() + 1;
-                    calls.set(attempt);
-                    async move {
-                        if attempt < 3 {
-                            Err(PolkitError::Failed("not ready".into()))
-                        } else {
-                            Ok(())
-                        }
-                    }
-                })
-                .await
-            );
-            assert_eq!(calls.get(), 3);
-            let elapsed = started.elapsed();
-            let expected = REREGISTER_RETRY_DELAY_INITIAL * 3;
-            assert!(elapsed >= expected && elapsed < expected + Duration::from_millis(10));
-        }
-    }
+	#[tokio::test(start_paused = true)]
+	async fn reregister_retries_errors_and_resets_backoff() {
+		for _ in 0..2 {
+			let calls = Cell::new(0);
+			let started = tokio::time::Instant::now();
+			assert!(
+				reregister(|| {
+					let attempt = calls.get() + 1;
+					calls.set(attempt);
+					async move {
+						if attempt < 3 {
+							Err(PolkitError::Failed("not ready".into()))
+						} else {
+							Ok(())
+						}
+					}
+				})
+				.await
+			);
+			assert_eq!(calls.get(), 3);
+			let elapsed = started.elapsed();
+			let expected = REREGISTER_RETRY_DELAY_INITIAL * 3;
+			assert!(elapsed >= expected && elapsed < expected + Duration::from_millis(10));
+		}
+	}
 
-    #[tokio::test(start_paused = true)]
-    async fn reregister_retries_timed_out_attempt() {
-        let calls = Cell::new(0);
-        let started = tokio::time::Instant::now();
-        assert!(
-            reregister(|| {
-                let attempt = calls.get() + 1;
-                calls.set(attempt);
-                async move {
-                    if attempt == 1 {
-                        std::future::pending().await
-                    } else {
-                        Ok(())
-                    }
-                }
-            })
-            .await
-        );
-        assert_eq!(calls.get(), 2);
-        assert!(started.elapsed() >= REREGISTER_TIMEOUT + REREGISTER_RETRY_DELAY_INITIAL);
-    }
+	#[tokio::test(start_paused = true)]
+	async fn reregister_retries_timed_out_attempt() {
+		let calls = Cell::new(0);
+		let started = tokio::time::Instant::now();
+		assert!(
+			reregister(|| {
+				let attempt = calls.get() + 1;
+				calls.set(attempt);
+				async move {
+					if attempt == 1 {
+						std::future::pending().await
+					} else {
+						Ok(())
+					}
+				}
+			})
+			.await
+		);
+		assert_eq!(calls.get(), 2);
+		assert!(started.elapsed() >= REREGISTER_TIMEOUT + REREGISTER_RETRY_DELAY_INITIAL);
+	}
 
-    #[tokio::test(start_paused = true)]
-    async fn reregister_gives_up_after_attempt_limit() {
-        let calls = Cell::new(0);
-        assert!(
-            !reregister(|| {
-                calls.set(calls.get() + 1);
-                async { Err(PolkitError::Failed("not ready".into())) }
-            })
-            .await
-        );
-        assert_eq!(calls.get(), REREGISTER_MAX_ATTEMPTS);
-    }
+	#[tokio::test(start_paused = true)]
+	async fn reregister_gives_up_after_attempt_limit() {
+		let calls = Cell::new(0);
+		assert!(
+			!reregister(|| {
+				calls.set(calls.get() + 1);
+				async { Err(PolkitError::Failed("not ready".into())) }
+			})
+			.await
+		);
+		assert_eq!(calls.get(), REREGISTER_MAX_ATTEMPTS);
+	}
 }
