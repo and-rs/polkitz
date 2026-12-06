@@ -114,11 +114,12 @@ async fn supervise() -> Result<()> {
 			.wrap_err("failed to start authentication agent")?;
 		let status = tokio::select! {
 			biased;
-			_ = terminate.recv() => {
-				child.kill().await?;
-				return Ok(());
-			}
-			_ = interrupt.recv() => {
+			_ = async {
+				tokio::select! {
+					_ = terminate.recv() => {}
+					_ = interrupt.recv() => {}
+				}
+			} => {
 				child.kill().await?;
 				return Ok(());
 			}
