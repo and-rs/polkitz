@@ -3,6 +3,7 @@ use dbus::AuthenticationAgent;
 use eyre::{Result, WrapErr, ensure};
 use futures_lite::StreamExt;
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::mpsc::{self, channel};
@@ -42,6 +43,46 @@ const REREGISTER_MAX_ATTEMPTS: usize = 10;
 enum ReregisterOutcome {
     Done(Result<(), PolkitError>),
     TimedOut,
+}
+
+async fn reregister<F, Fut>(mut register: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<(), PolkitError>>,
+{
+    let mut retry_delay = REREGISTER_RETRY_DELAY_INITIAL;
+    for attempt in 1..=REREGISTER_MAX_ATTEMPTS {
+        let outcome = futures_lite::future::race(
+            async { ReregisterOutcome::Done(register().await) },
+            async {
+                tokio::time::sleep(REREGISTER_TIMEOUT).await;
+                ReregisterOutcome::TimedOut
+            },
+        )
+        .await;
+        match outcome {
+            ReregisterOutcome::Done(Ok(())) => {
+                tracing::info!(attempt, "Reregistered as authentication agent.");
+                return true;
+            }
+            // A timed-out call may have registered before we stopped waiting.
+            ReregisterOutcome::Done(Err(err)) if err.to_string().contains("already exists") => {
+                tracing::info!(attempt, "Agent was already registered.");
+                return true;
+            }
+            ReregisterOutcome::Done(Err(err)) => {
+                tracing::warn!(attempt, %err, "Failed to reregister.");
+            }
+            ReregisterOutcome::TimedOut => {
+                tracing::warn!(attempt, "Reregistration attempt timed out.");
+            }
+        }
+        if attempt < REREGISTER_MAX_ATTEMPTS {
+            tokio::time::sleep(retry_delay).await;
+            retry_delay = retry_delay.saturating_mul(2);
+        }
+    }
+    false
 }
 
 fn setup_tracing() -> Result<()> {
@@ -148,70 +189,107 @@ async fn run_agent(
             tracing::info!(
                 "Polkit's owner has changed, assuming the process restarted and reregistering."
             );
-            // The registration call can hang forever when it lands in the
-            // window where polkitd already owns its well-known name but has
-            // not finished initializing (observed in the wild: one hung
-            // call permanently silenced the listener, and every later
-            // polkitd restart went unhandled until the agent was manually
-            // restarted). Race each attempt against a timeout and retry
-            // with a delay so a single bad window cannot disarm the agent.
-            // Plain exponential backoff, reset per owner-change event.
-            let mut retry_delay = REREGISTER_RETRY_DELAY_INITIAL;
-            for attempt in 1..=REREGISTER_MAX_ATTEMPTS {
-                let call = proxy.register_authentication_agent(
-                    &subject,
-                    &locale,
-                    constants::SELF_OBJECT_PATH,
+            if !reregister(|| {
+                proxy.register_authentication_agent(&subject, &locale, constants::SELF_OBJECT_PATH)
+            })
+            .await
+            {
+                // Let the service manager restart an agent that cannot register.
+                tracing::error!(
+                    "Reregistration failed after {} attempts; exiting.",
+                    REREGISTER_MAX_ATTEMPTS
                 );
-                let timeout = tokio::time::sleep(REREGISTER_TIMEOUT);
-                let outcome = futures_lite::future::race(
-                    async { ReregisterOutcome::Done(call.await) },
-                    async {
-                        timeout.await;
-                        ReregisterOutcome::TimedOut
-                    },
-                )
-                .await;
-                match outcome {
-                    ReregisterOutcome::Done(Ok(())) => {
-                        tracing::info!(attempt, "Reregistered as authentication agent.");
-                        break;
-                    }
-                    // A previous timed-out attempt may have reached polkitd
-                    // after we stopped waiting; polkitd answers a duplicate
-                    // registration with "already exists", which means the
-                    // agent is registered and we are done.
-                    ReregisterOutcome::Done(Err(err))
-                        if err.to_string().contains("already exists") =>
-                    {
-                        tracing::info!(attempt, "Agent was already registered.");
-                        break;
-                    }
-                    ReregisterOutcome::Done(Err(err)) => {
-                        tracing::warn!(attempt, %err, "Failed to reregister.");
-                    }
-                    ReregisterOutcome::TimedOut => {
-                        tracing::warn!(attempt, "Reregistration attempt timed out.");
-                    }
-                }
-                if attempt < REREGISTER_MAX_ATTEMPTS {
-                    tokio::time::sleep(retry_delay).await;
-                    retry_delay = retry_delay.saturating_mul(2);
-                } else {
-                    // We are a polkit authentication agent: without a
-                    // successful registration we cannot answer any auth
-                    // request. Exit so the service manager restarts us
-                    // with a clean registration instead of lingering as
-                    // a silent listener until the next polkit restart.
-                    tracing::error!(
-                        attempt,
-                        "Reregistration failed after {} attempts; exiting.",
-                        REREGISTER_MAX_ATTEMPTS
-                    );
-                    std::process::exit(1);
-                }
+                std::process::exit(1);
             }
         }
     }
     Err(eyre::eyre!("Polkit owner change stream ended"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test(start_paused = true)]
+    async fn reregister_stops_on_success_or_duplicate() {
+        for duplicate in [false, true] {
+            let calls = Cell::new(0);
+            assert!(
+                reregister(|| {
+                    calls.set(calls.get() + 1);
+                    async move {
+                        if duplicate {
+                            Err(PolkitError::Failed("already exists".into()))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                })
+                .await
+            );
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reregister_retries_errors_and_resets_backoff() {
+        for _ in 0..2 {
+            let calls = Cell::new(0);
+            let started = tokio::time::Instant::now();
+            assert!(
+                reregister(|| {
+                    let attempt = calls.get() + 1;
+                    calls.set(attempt);
+                    async move {
+                        if attempt < 3 {
+                            Err(PolkitError::Failed("not ready".into()))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                })
+                .await
+            );
+            assert_eq!(calls.get(), 3);
+            let elapsed = started.elapsed();
+            let expected = REREGISTER_RETRY_DELAY_INITIAL * 3;
+            assert!(elapsed >= expected && elapsed < expected + Duration::from_millis(10));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reregister_retries_timed_out_attempt() {
+        let calls = Cell::new(0);
+        let started = tokio::time::Instant::now();
+        assert!(
+            reregister(|| {
+                let attempt = calls.get() + 1;
+                calls.set(attempt);
+                async move {
+                    if attempt == 1 {
+                        std::future::pending().await
+                    } else {
+                        Ok(())
+                    }
+                }
+            })
+            .await
+        );
+        assert_eq!(calls.get(), 2);
+        assert!(started.elapsed() >= REREGISTER_TIMEOUT + REREGISTER_RETRY_DELAY_INITIAL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reregister_gives_up_after_attempt_limit() {
+        let calls = Cell::new(0);
+        assert!(
+            !reregister(|| {
+                calls.set(calls.get() + 1);
+                async { Err(PolkitError::Failed("not ready".into())) }
+            })
+            .await
+        );
+        assert_eq!(calls.get(), REREGISTER_MAX_ATTEMPTS);
+    }
 }

@@ -5,7 +5,8 @@
 - [ ] Test successful authentication with the Iced agent.
 - [ ] Test wrong password and retry, window closure, repeated prompts, multiple identities, and Polkit restart.
 - [ ] Test cancellation while authenticating and stale events from earlier requests.
-- [ ] Add focused tests for authentication state transitions and registration retries.
+- [x] Add focused tests for authentication state transitions.
+- [x] Add focused tests for registration retries.
 - [ ] Review password handling, including copies retained by Iced and cleanup on every exit path.
 - [ ] Investigate the GPU renderer crash; the live test worked only with the software renderer.
 

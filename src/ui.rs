@@ -240,3 +240,117 @@ pub fn run(
             )
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> (App, mpsc::Receiver<AuthenticationUserEvent>) {
+        let (sender, user_events) = mpsc::channel(32);
+        let (_agent_sender, receiver) = mpsc::channel(32);
+        (
+            App {
+                sender,
+                receiver: Arc::new(Mutex::new(receiver)),
+                window: None,
+                cookie: None,
+                message: String::new(),
+                names: Vec::new(),
+                selected: None,
+                password: String::new(),
+                status: None,
+                authenticating: false,
+            },
+            user_events,
+        )
+    }
+
+    fn start(app: &mut App, cookie: &str) {
+        drop(
+            app.update(Message::Agent(AuthenticationAgentEvent::Started {
+                cookie: cookie.into(),
+                message: "Authenticate".into(),
+                names: vec!["alice".into(), "bob".into()],
+            })),
+        );
+    }
+
+    #[test]
+    fn confirm_retry_and_success() {
+        let (mut app, mut events) = app();
+        start(&mut app, "request");
+        drop(app.update(Message::Identity("bob".into())));
+        drop(app.update(Message::Password("secret".into())));
+        drop(app.update(Message::Confirm));
+        assert!(app.authenticating);
+        assert!(app.password.is_empty());
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            AuthenticationUserEvent::ProvidedPassword { ref cookie, ref username, ref password }
+                if cookie == "request" && username == "bob" && password == "secret"
+        ));
+        drop(app.update(Message::Confirm));
+        assert!(events.try_recv().is_err());
+
+        drop(app.update(Message::Agent(
+            AuthenticationAgentEvent::AuthorizationRetry {
+                cookie: "request".into(),
+                retry_message: Some("Try again".into()),
+            },
+        )));
+        assert!(!app.authenticating);
+        assert_eq!(app.status.as_deref(), Some("Try again"));
+        drop(app.update(Message::Agent(
+            AuthenticationAgentEvent::AuthorizationSucceeded {
+                cookie: "request".into(),
+            },
+        )));
+        assert!(app.cookie.is_none());
+        assert!(app.window.is_none());
+        assert!(app.status.is_none());
+    }
+
+    #[test]
+    fn stale_agent_events_do_not_change_current_request() {
+        let (mut app, _events) = app();
+        start(&mut app, "current");
+        drop(app.update(Message::Password("secret".into())));
+        drop(app.update(Message::Confirm));
+        drop(app.update(Message::Agent(
+            AuthenticationAgentEvent::AuthorizationRetry {
+                cookie: "old".into(),
+                retry_message: Some("stale".into()),
+            },
+        )));
+        drop(
+            app.update(Message::Agent(AuthenticationAgentEvent::Canceled {
+                cookie: "old".into(),
+            })),
+        );
+        drop(app.update(Message::Agent(
+            AuthenticationAgentEvent::AuthorizationSucceeded {
+                cookie: "old".into(),
+            },
+        )));
+        assert_eq!(app.cookie.as_deref(), Some("current"));
+        assert!(app.authenticating);
+        assert_ne!(app.status.as_deref(), Some("stale"));
+    }
+
+    #[test]
+    fn cancel_clears_state_and_notifies_agent() {
+        let (mut app, mut events) = app();
+        start(&mut app, "request");
+        drop(app.update(Message::Password("secret".into())));
+        drop(app.update(Message::Cancel));
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            AuthenticationUserEvent::Canceled { ref cookie } if cookie == "request"
+        ));
+        assert!(app.password.is_empty());
+        assert!(app.cookie.is_none());
+        assert!(app.selected.is_none());
+        assert!(app.names.is_empty());
+        assert!(!app.authenticating);
+    }
+}
