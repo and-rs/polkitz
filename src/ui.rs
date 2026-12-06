@@ -1,282 +1,242 @@
+use std::sync::Arc;
+
 use gettextrs::gettext;
-use gtk::prelude::*;
-use gtk4::{
-    glib::{clone, spawn_future_local},
-    prelude::OrientableExt,
-};
-use relm4::prelude::*;
-use tokio::sync::mpsc;
+use iced::futures::stream;
+use iced::widget::{button, column, container, pick_list, row, text, text_input};
+use iced::{Element, Length, Subscription, Task, window};
+use tokio::sync::{Mutex, mpsc};
+use zeroize::Zeroize;
 
 use crate::events::{AuthenticationAgentEvent, AuthenticationUserEvent};
 
-#[derive(Debug, zeroize::ZeroizeOnDrop)]
-pub enum AppMsg {
-    Confirm { user: String, password: String },
-    Cancel,
-    AuthEvent(AuthenticationAgentEvent),
-}
-
-pub struct App {
-    message: String,
-    identities: Vec<String>,
+struct App {
+    sender: mpsc::Sender<AuthenticationUserEvent>,
+    receiver: Arc<Mutex<mpsc::Receiver<AuthenticationAgentEvent>>>,
+    window: Option<window::Id>,
     cookie: Option<String>,
-    retry_message: Option<String>,
+    message: String,
+    names: Vec<String>,
+    selected: Option<String>,
+    password: String,
+    status: Option<String>,
     authenticating: bool,
-    sender: mpsc::Sender<AuthenticationUserEvent>, // chosen_identity: Option<String>,
 }
 
-#[allow(unused_assignments)]
-#[relm4::component(async, pub)]
-impl AsyncComponent for App {
-    type Input = AppMsg;
-    type Output = ();
-    type Init = (
-        mpsc::Sender<AuthenticationUserEvent>,
-        mpsc::Receiver<AuthenticationAgentEvent>,
-    );
-    type CommandOutput = ();
+#[derive(Clone)]
+enum Message {
+    Agent(AuthenticationAgentEvent),
+    AgentDisconnected,
+    Password(String),
+    Identity(String),
+    Confirm,
+    Cancel,
+    Close(window::Id),
+    Opened(window::Id),
+}
 
-    view! {
-        gtk::Window {
-            set_title: Some("Authorize"),
-            set_default_height: 250,
-            set_default_width: 450,
-            set_resizable: false,
-            set_modal: true,
-            set_hide_on_close: true,
-            #[watch]
-            set_visible: model.cookie.is_some(),
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Password(_) => f.write_str("Password([redacted])"),
+            Self::Agent(event) => f.debug_tuple("Agent").field(event).finish(),
+            Self::AgentDisconnected => f.write_str("AgentDisconnected"),
+            Self::Identity(name) => f.debug_tuple("Identity").field(name).finish(),
+            Self::Confirm => f.write_str("Confirm"),
+            Self::Cancel => f.write_str("Cancel"),
+            Self::Close(id) => f.debug_tuple("Close").field(id).finish(),
+            Self::Opened(id) => f.debug_tuple("Opened").field(id).finish(),
+        }
+    }
+}
 
-            connect_show[password_entry] => move |_| {
-                password_entry.grab_focus();
-            },
-            connect_close_request[cancel_button] => move |_| {
-                cancel_button.emit_clicked();
-                gtk4::glib::Propagation::Proceed
-            },
-
-            gtk::Box {
-                set_margin_end: 56,
-                set_margin_start: 56,
-                set_orientation: gtk::Orientation::Vertical,
-
-                gtk::Label {
-                    set_markup: &format!(r#"<b><span size='x-large'>{}</span></b>"#, gettext("Authentication Required")),
-                    set_margin_horizontal: 16,
-                    set_margin_vertical: 16,
-                    set_halign: gtk::Align::Center,
-                    set_justify: gtk::Justification::Fill,
-                    set_use_markup: true,
-                },
-
-                gtk::Label {
-                    #[watch]
-                    set_label: &model.message,
-                    set_single_line_mode: true,
-                    set_wrap: true,
-                    #[watch]
-                    set_margin_bottom: if model.retry_message.is_some() { 8 } else { 16 },
-                },
-
-                gtk::Label {
-                    #[watch]
-                    set_label: &if let Some(retry_message) = model.retry_message.clone() {
-                        retry_message.to_string()
-                    } else {
-                        "".to_string()
-                    },
-                    #[watch]
-                    set_visible: model.retry_message.is_some(),
-                    #[watch]
-                    set_margin_bottom: 16,
-                    set_halign: gtk::Align::Center,
-                },
-
-                gtk::Box {
-                    set_baseline_position: gtk::BaselinePosition::Center,
-                    set_spacing: 18,
-
-                    #[name = "identity_dropdown"]
-                    gtk::DropDown {
-                        set_margin_bottom: 8,
-                        set_hexpand: true,
-                        #[watch]
-                        set_model: Some( &gtk::StringList::new(&model.identities.iter().map(AsRef::as_ref).collect::<Vec<_>>()) ),
-                        #[watch]
-                        set_selected: {
-                            if let Some(Ok(user))
-                            = etc_passwd::Passwd::current_user().ok().flatten().map(|p| p.name.into_string()) {
-                                model.identities.iter().position(|n| n == &user).unwrap_or(0) as u32
-                            } else { 0 }
-
-                        }
-
-                    }
-                },
-
-                #[name = "password_entry"]
-                gtk::PasswordEntry {
-                    set_hexpand: true,
-                    set_placeholder_text: Some( &gettext("Password") ),
-                    set_show_peek_icon: true,
-                    #[watch]
-                    set_editable: !model.authenticating,
-
-                    connect_activate[confirm_button] => move |_| {
-                        confirm_button.emit_clicked();
-                    }
-                },
-
-                gtk::FlowBox {
-                    set_hexpand: true,
-                    set_homogeneous: true,
-                    set_margin_bottom: 16,
-                    set_margin_top: 8,
-                    set_max_children_per_line: 2,
-                    set_valign: gtk::Align::End,
-                    set_vexpand: true,
-
-                    #[name = "cancel_button"]
-                    append = &gtk::Button::with_label(&gettext("Cancel")){
-                        connect_clicked[sender, password_entry] => move |_| {
-
-                            sender.input(AppMsg::Cancel);
-                            password_entry.set_text("");
-                        }
-                    },
-
-                    #[name = "confirm_button"]
-                    append = &gtk::Button::with_label(&gettext("Confirm")) {
-                        connect_clicked[sender, identity_dropdown, password_entry] => move |_| {
-                            let user: gtk::StringObject = identity_dropdown.selected_item().unwrap().dynamic_cast().unwrap();
-
-                            sender.input(AppMsg::Confirm { user: user.string().to_string(), password: password_entry.text().to_string()});
-                            password_entry.set_text("");
-
-                        }
-                    }
-                }
-            }
-
+impl App {
+    fn close(&mut self) -> Task<Message> {
+        self.password.zeroize();
+        self.cookie = None;
+        self.names.clear();
+        self.selected = None;
+        self.status = None;
+        self.authenticating = false;
+        match self.window.take() {
+            Some(id) => window::close(id),
+            None => Task::none(),
         }
     }
 
-    async fn init(
-        init: Self::Init,
-        root: Self::Root,
-        sender: AsyncComponentSender<Self>,
-    ) -> AsyncComponentParts<Self> {
-        let model = App {
-            message: String::from(""),
-            identities: Vec::new(),
-            sender: init.0,
-            cookie: None,
-            authenticating: false,
-            retry_message: None,
-        };
-
-        spawn_future_local(clone!(
-            #[strong]
-            sender,
-            async move {
-                let mut receiver = init.1;
-                loop {
-                    let event = receiver.recv().await.expect("Somehow the channel closed");
-                    tracing::debug!("recieved event {:#?}", event);
-
-                    sender.input(AppMsg::AuthEvent(event));
-                }
-            }
-        ));
-
-        let widgets = view_output!();
-
-        AsyncComponentParts { model, widgets }
+    fn send(&self, event: AuthenticationUserEvent) {
+        if let Err(error) = self.sender.try_send(event) {
+            tracing::error!(%error, "failed to send authentication response");
+            std::process::exit(1);
+        }
     }
 
-    async fn update(
-        &mut self,
-        message: Self::Input,
-        _sender: AsyncComponentSender<Self>,
-        _root: &Self::Root,
-    ) {
-        match &message {
-            AppMsg::Confirm { user, password } => {
-                if let Some(cookie) = self.cookie.clone() {
-                    self.sender
-                        .send(AuthenticationUserEvent::ProvidedPassword {
-                            cookie,
-                            username: user.clone(),
-                            password: password.clone(),
-                        })
-                        .await
-                        .unwrap();
-                    self.retry_message = Some(gettext("Authenticating..."));
-                    self.authenticating = true;
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Agent(AuthenticationAgentEvent::Started {
+                ref cookie,
+                ref message,
+                ref names,
+            }) => {
+                if self.cookie.is_some() {
+                    return Task::none();
+                }
+                self.cookie = Some(cookie.clone());
+                self.message = message.clone();
+                self.selected = etc_passwd::Passwd::current_user()
+                    .ok()
+                    .flatten()
+                    .and_then(|user| user.name.into_string().ok())
+                    .filter(|name| names.contains(name))
+                    .or_else(|| names.first().cloned());
+                self.names = names.clone();
+                let (id, task) = window::open(window::Settings {
+                    size: iced::Size::new(450.0, 300.0),
+                    resizable: false,
+                    exit_on_close_request: false,
+                    platform_specific: window::settings::PlatformSpecific {
+                        application_id: "and_rs.polkitz".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+                self.window = Some(id);
+                task.map(Message::Opened)
+            }
+            Message::Agent(AuthenticationAgentEvent::Canceled { ref cookie })
+            | Message::Agent(AuthenticationAgentEvent::AuthorizationSucceeded { ref cookie }) => {
+                if self.cookie.as_ref() == Some(cookie) {
+                    self.close()
+                } else {
+                    Task::none()
                 }
             }
-            AppMsg::Cancel => {
-                if let Some(cookie) = self.cookie.clone() {
-                    self.sender
-                        .send(AuthenticationUserEvent::Canceled { cookie })
-                        .await
-                        .unwrap();
-                    self.cookie = None;
-                    self.message = String::new();
-                    self.retry_message = Some(String::new());
+            Message::Agent(AuthenticationAgentEvent::AuthorizationRetry {
+                ref cookie,
+                ref retry_message,
+            }) => {
+                if self.cookie.as_ref() == Some(cookie) {
+                    self.status = retry_message.clone();
                     self.authenticating = false;
-                    self.identities = Vec::new();
                 }
+                Task::none()
             }
-            AppMsg::AuthEvent(ev) => match ev {
-                AuthenticationAgentEvent::Started {
-                    cookie,
-                    message,
-                    names,
-                } => {
-                    if self.cookie.is_none() {
-                        self.cookie = Some(cookie.clone());
-                        self.message = message.clone();
-                        self.identities = names.clone();
-                        self.authenticating = false;
-                        self.retry_message = None;
+            Message::AgentDisconnected => {
+                tracing::error!("authentication agent disconnected");
+                std::process::exit(1);
+            }
+            Message::Password(password) => {
+                self.password.zeroize();
+                self.password = password;
+                Task::none()
+            }
+            Message::Identity(name) => {
+                self.selected = Some(name);
+                Task::none()
+            }
+            Message::Confirm => {
+                if !self.authenticating {
+                    if let (Some(cookie), Some(username)) = (&self.cookie, &self.selected) {
+                        let event = AuthenticationUserEvent::ProvidedPassword {
+                            cookie: cookie.clone(),
+                            username: username.clone(),
+                            password: std::mem::take(&mut self.password),
+                        };
+                        self.send(event);
+                        self.authenticating = true;
+                        self.status = Some(gettext("Authenticating..."));
                     }
                 }
-                AuthenticationAgentEvent::Canceled { cookie } => {
-                    if let Some(c) = &self.cookie {
-                        if c == cookie {
-                            self.cookie = None;
-                            self.message = String::new();
-                            self.identities = Vec::new();
-                            self.retry_message = None;
-                            self.authenticating = false;
-                        }
-                    }
+                Task::none()
+            }
+            Message::Cancel | Message::Close(_) => {
+                if let Some(cookie) = &self.cookie {
+                    self.send(AuthenticationUserEvent::Canceled {
+                        cookie: cookie.clone(),
+                    });
                 }
-                AuthenticationAgentEvent::AuthorizationSucceeded { cookie } => {
-                    if let Some(c) = &self.cookie {
-                        if c == cookie {
-                            tracing::debug!("Authentication succeeded, closing window.");
-                            self.cookie = None;
-                            self.message.clear();
-                            self.identities.clear();
-                            self.retry_message = None;
-                            self.authenticating = false;
-                        }
-                    }
-                }
-                AuthenticationAgentEvent::AuthorizationRetry {
-                    cookie,
-                    retry_message,
-                } => {
-                    if let Some(c) = &self.cookie {
-                        if c == cookie {
-                            self.retry_message = retry_message.clone();
-                            self.authenticating = false;
-                        }
-                    }
-                }
-            },
+                self.close()
+            }
+            Message::Opened(_) => text_input::focus(text_input::Id::new("password")),
         }
     }
+
+    fn view(&self, _id: window::Id) -> Element<'_, Message> {
+        let mut input = text_input(&gettext("Password"), &self.password)
+            .id(text_input::Id::new("password"))
+            .secure(true);
+        if !self.authenticating {
+            input = input
+                .on_input(Message::Password)
+                .on_submit(Message::Confirm);
+        }
+        let mut confirm = button(text(gettext("Confirm")));
+        if !self.authenticating && self.selected.is_some() {
+            confirm = confirm.on_press(Message::Confirm);
+        }
+        let mut content = column![
+            text(gettext("Authentication Required")).size(24),
+            text(&self.message),
+            pick_list(
+                self.names.as_slice(),
+                self.selected.as_ref(),
+                Message::Identity
+            ),
+            input,
+            row![
+                button(text(gettext("Cancel"))).on_press(Message::Cancel),
+                confirm
+            ]
+            .spacing(12),
+        ]
+        .spacing(16)
+        .padding(24);
+        if let Some(status) = &self.status {
+            content = content.push(text(status));
+        }
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let receiver = self.receiver.clone();
+        let events = stream::unfold(receiver, |receiver| async move {
+            let event = receiver.lock().await.recv().await;
+            let message = match event {
+                Some(event) => Message::Agent(event),
+                None => Message::AgentDisconnected,
+            };
+            Some((message, receiver))
+        });
+        Subscription::batch([
+            Subscription::run_with_id("agent-events", events),
+            window::close_requests().map(Message::Close),
+        ])
+    }
+}
+
+pub fn run(
+    sender: mpsc::Sender<AuthenticationUserEvent>,
+    receiver: mpsc::Receiver<AuthenticationAgentEvent>,
+) -> iced::Result {
+    iced::daemon("Authorize", App::update, App::view)
+        .subscription(App::subscription)
+        .run_with(move || {
+            (
+                App {
+                    sender,
+                    receiver: Arc::new(Mutex::new(receiver)),
+                    window: None,
+                    cookie: None,
+                    message: String::new(),
+                    names: Vec::new(),
+                    selected: None,
+                    password: String::new(),
+                    status: None,
+                    authenticating: false,
+                },
+                Task::none(),
+            )
+        })
 }

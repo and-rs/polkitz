@@ -34,8 +34,12 @@ fn view(state: &Preview) -> Element<'_, Message> {
     let mut content = column![
         text("Authentication Required").size(24),
         text("An application requires authorization."),
-        pick_list(identities, state.selected.as_ref(), Message::IdentitySelected)
-            .placeholder("Choose a user"),
+        pick_list(
+            identities,
+            state.selected.as_ref(),
+            Message::IdentitySelected
+        )
+        .placeholder("Choose a user"),
         text_input("Password", &state.password)
             .secure(true)
             .on_input(Message::PasswordChanged)
@@ -51,7 +55,10 @@ fn view(state: &Preview) -> Element<'_, Message> {
     if let Some(status) = &state.status {
         content = content.push(text(status));
     }
-    container(content).width(Length::Fill).height(Length::Fill).into()
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 fn main() -> iced::Result {
@@ -59,6 +66,10 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: iced::Size::new(450.0, 300.0),
             resizable: false,
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: "and_rs.polkitz".into(),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .run()
