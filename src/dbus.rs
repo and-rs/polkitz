@@ -21,6 +21,30 @@ pub struct AuthenticationAgent {
 	receiver: mpsc::Receiver<AuthenticationUserEvent>,
 }
 
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn rejects_unsupported_and_malformed_identities_without_opening_dialog() {
+		let (sender, mut events) = mpsc::channel(1);
+		let (_user_sender, receiver) = mpsc::channel(1);
+		let mut agent = AuthenticationAgent::new(sender, receiver, SystemConfig::default());
+		let identities = vec![Identity {
+			kind: "unix-user".into(),
+			details: HashMap::new(),
+		}];
+
+		assert!(matches!(
+			agent
+				.begin_authentication("", "", "", HashMap::new(), "cookie", identities)
+				.await,
+			Err(PolkitError::Failed(_))
+		));
+		assert!(events.try_recv().is_err());
+	}
+}
+
 impl AuthenticationAgent {
 	pub fn new(
 		sender: mpsc::Sender<AuthenticationAgentEvent>,
@@ -62,15 +86,21 @@ impl AuthenticationAgent {
 		let mut names: Vec<String> = Vec::new();
 		for identity in identities.iter() {
 			if identity.kind == "unix-user" {
-				let Value::U32(uid) = identity.details["uid"] else {
+				let Some(Value::U32(uid)) = identity.details.get("uid") else {
 					continue;
 				};
-				if let Ok(Some(u)) = etc_passwd::Passwd::from_uid(uid) {
+				if let Ok(Some(u)) = etc_passwd::Passwd::from_uid(*uid) {
 					if let Ok(n) = u.name.into_string() {
 						names.push(n);
 					}
 				}
 			}
+		}
+
+		if names.is_empty() {
+			return Err(PolkitError::Failed(
+				"No supported authentication identities found.".to_string(),
+			));
 		}
 
 		self.sender
@@ -141,6 +171,7 @@ impl AuthenticationAgent {
 						};
 
 						let mut last_info: Option<String> = None;
+						let mut failed = false;
 
 						let mut lines = reader.lines();
 						while let Some(line) = lines.next_line().await? {
@@ -168,6 +199,7 @@ impl AuthenticationAgent {
 								}
 							} else if line.starts_with("FAILURE") {
 								tracing::debug!("helper replied with failure.");
+								failed = true;
 
 								let retry_msg = last_info.clone().unwrap_or_else(|| {
 									gettext("Authentication failed. Please try again.")
@@ -192,7 +224,20 @@ impl AuthenticationAgent {
 								return Ok(());
 							}
 						}
-						writer.flush().await?;
+						if !failed {
+							tracing::warn!("authentication helper closed without a result");
+							self.sender
+								.send(AuthenticationAgentEvent::AuthorizationRetry {
+									cookie: cookie.to_string(),
+									retry_message: gettext(
+										"Authentication failed. Please try again.",
+									),
+								})
+								.await
+								.map_err(|_| {
+									PolkitError::Failed("Failed to send data.".to_string())
+								})?;
+						}
 					}
 				}
 			}

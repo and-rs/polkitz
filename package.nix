@@ -12,6 +12,8 @@
   xorg,
   polkit,
   libiconv,
+  makeFontsConf,
+  dejavu_fonts,
   ...
 }: let
   inherit (lib.fileset) toSource difference gitTracked unions fileFilter;
@@ -47,6 +49,10 @@ in
     preBuild = ''
       export POLKIT_AGENT_HELPER_PATH="$(strings ${polkit.out}/lib/libpolkit-agent-1.so | grep "polkit-agent-helper-1")"
       export POLKITZ_DEFAULT_LOCALE_DIR="$out/share/locale"
+    '';
+
+    preCheck = ''
+      export FONTCONFIG_FILE=${makeFontsConf {fontDirectories = [dejavu_fonts];}}
     '';
 
     postInstall = ''
