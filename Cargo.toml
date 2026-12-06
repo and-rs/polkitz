@@ -11,7 +11,7 @@ license = "Apache-2.0"
 [dependencies]
 etc-passwd = "0.2.0"
 eyre = "0.6.12"
-figment = { version = "0.10.18", features = ["toml"] }
+toml = "0.8"
 iced = { version = "0.13.1", features = ["tokio"] }
 gettext-rs = { version = "0.7.0", features = ["gettext-system"] }
 serde = { version = "1.0.201", features = ["serde_derive"] }

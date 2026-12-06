@@ -113,8 +113,8 @@ fn main() -> Result<()> {
 
     let config: SystemConfig = SystemConfig::from_file()?;
 
-    let agent_helper = Path::new(config.get_helper_path());
-    let agent_socket = Path::new(config.get_socket_path());
+    let agent_helper = Path::new(&config.helper_path);
+    let agent_socket = Path::new(&config.socket_path);
 
     ensure!(
         agent_helper.exists() || agent_socket.exists(),

@@ -61,9 +61,8 @@ impl AuthenticationAgent {
 
         let mut names: Vec<String> = Vec::new();
         for identity in identities.iter() {
-            let details = identity.get_details();
-            if identity.get_kind() == "unix-user" {
-                let Value::U32(uid) = details["uid"] else {
+            if identity.kind == "unix-user" {
+                let Value::U32(uid) = identity.details["uid"] else {
                     continue;
                 };
                 if let Ok(Some(u)) = etc_passwd::Passwd::from_uid(uid) {
@@ -100,7 +99,7 @@ impl AuthenticationAgent {
                     password: pw,
                 } => {
                     if c == cookie {
-                        let mut stream = UnixStream::connect(self.config.get_socket_path()).await;
+                        let mut stream = UnixStream::connect(&self.config.socket_path).await;
 
                         let (reader, mut writer): (
                             BufReader<Box<dyn tokio::io::AsyncRead + Unpin + Send>>,
@@ -115,7 +114,7 @@ impl AuthenticationAgent {
 
                             (BufReader::new(Box::new(read_half)), Box::new(write_half))
                         } else {
-                            let mut child = process::Command::new(self.config.get_helper_path())
+                            let mut child = process::Command::new(&self.config.helper_path)
                                 .arg(user)
                                 .env("LC_ALL", "C")
                                 .stdin(Stdio::piped())

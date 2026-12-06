@@ -24,8 +24,6 @@ pub enum AuthenticationAgentEvent {
     Canceled { cookie: String },
     /// The user has successfully authenticated.
     AuthorizationSucceeded { cookie: String },
-    // There is already an authentication event being handled.
-    //AlreadyRunning { cookie: String },
     /// The user provided a password, but it was incorrect.
     AuthorizationRetry {
         cookie: String,

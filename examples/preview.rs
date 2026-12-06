@@ -16,10 +16,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (agent_sender, agent_receiver) = mpsc::channel(32);
     let (user_sender, mut user_receiver) = mpsc::channel(32);
+    let user = etc_passwd::Passwd::current_user()?
+        .ok_or("could not find the current user")?
+        .name
+        .into_string()
+        .map_err(|_| "current username is not valid UTF-8")?;
     agent_sender.blocking_send(AuthenticationAgentEvent::Started {
         cookie: "preview".into(),
         message: "An application requires authorization.".into(),
-        names: vec!["Preview user".into(), "Another user".into()],
+        names: vec![user],
     })?;
 
     std::thread::spawn(move || {

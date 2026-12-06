@@ -50,6 +50,24 @@ impl std::fmt::Debug for Message {
 }
 
 impl App {
+    fn new(
+        sender: mpsc::Sender<AuthenticationUserEvent>,
+        receiver: mpsc::Receiver<AuthenticationAgentEvent>,
+    ) -> Self {
+        Self {
+            sender,
+            receiver: Arc::new(Mutex::new(receiver)),
+            window: None,
+            cookie: None,
+            message: String::new(),
+            names: Vec::new(),
+            selected: None,
+            password: String::new(),
+            status: None,
+            authenticating: false,
+        }
+    }
+
     fn close(&mut self) -> Task<Message> {
         self.password.zeroize();
         self.cookie = None;
@@ -222,23 +240,7 @@ pub fn run(
 ) -> iced::Result {
     iced::daemon("Authorize", App::update, App::view)
         .subscription(App::subscription)
-        .run_with(move || {
-            (
-                App {
-                    sender,
-                    receiver: Arc::new(Mutex::new(receiver)),
-                    window: None,
-                    cookie: None,
-                    message: String::new(),
-                    names: Vec::new(),
-                    selected: None,
-                    password: String::new(),
-                    status: None,
-                    authenticating: false,
-                },
-                Task::none(),
-            )
-        })
+        .run_with(move || (App::new(sender, receiver), Task::none()))
 }
 
 #[cfg(test)]
@@ -248,21 +250,7 @@ mod tests {
     fn app() -> (App, mpsc::Receiver<AuthenticationUserEvent>) {
         let (sender, user_events) = mpsc::channel(32);
         let (_agent_sender, receiver) = mpsc::channel(32);
-        (
-            App {
-                sender,
-                receiver: Arc::new(Mutex::new(receiver)),
-                window: None,
-                cookie: None,
-                message: String::new(),
-                names: Vec::new(),
-                selected: None,
-                password: String::new(),
-                status: None,
-                authenticating: false,
-            },
-            user_events,
-        )
+        (App::new(sender, receiver), user_events)
     }
 
     fn start(app: &mut App, cookie: &str) {
