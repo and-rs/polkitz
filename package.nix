@@ -3,12 +3,13 @@
   lib,
   stdenv,
   pkg-config,
-  wrapGAppsHook4,
-  cairo,
-  gdk-pixbuf,
-  glib,
-  gtk4,
-  pango,
+  makeWrapper,
+  gettext,
+  libxkbcommon,
+  wayland,
+  vulkan-loader,
+  libGL,
+  xorg,
   polkit,
   libiconv,
   ...
@@ -28,16 +29,12 @@ in
 
     nativeBuildInputs = [
       pkg-config
-      wrapGAppsHook4
+      makeWrapper
+      gettext
     ];
 
     buildInputs =
       [
-        cairo
-        gdk-pixbuf
-        glib
-        gtk4
-        pango
       ]
       ++ lib.optionals stdenv.isDarwin [
         libiconv
@@ -49,10 +46,31 @@ in
     #  https://github.com/polkit-org/polkit/blob/d89c3604e2a86f4904566896c89e1e6b037a6f50/src/polkitagent/polkitagentsession.c#L599
     preBuild = ''
       export POLKIT_AGENT_HELPER_PATH="$(strings ${polkit.out}/lib/libpolkit-agent-1.so | grep "polkit-agent-helper-1")"
+      export POLKITZ_DEFAULT_LOCALE_DIR="$out/share/locale"
+    '';
+
+    postInstall = ''
+      install -Dm644 LICENSE "$out/share/licenses/polkitz/LICENSE"
+      for catalog in po/*.po; do
+        locale="$(basename "$catalog" .po)"
+        mkdir -p "$out/share/locale/$locale/LC_MESSAGES"
+        msgfmt "$catalog" -o "$out/share/locale/$locale/LC_MESSAGES/polkitz.mo"
+      done
+      wrapProgram "$out/bin/polkitz" \
+        --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [
+        libxkbcommon
+        wayland
+        vulkan-loader
+        libGL
+        xorg.libX11
+        xorg.libXcursor
+        xorg.libXi
+        xorg.libXrandr
+      ]}
     '';
 
     meta = {
-      description = "Polkit authentication agent written in GTK designed to be used with any desktop environment";
+      description = "Polkit authentication agent written with Iced";
       homepage = "https://github.com/and-rs/polkitz";
       license = lib.licenses.asl20;
       mainProgram = "polkitz";

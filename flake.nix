@@ -1,5 +1,5 @@
 {
-  description = "A gtk-based polkit authentication agent.";
+  description = "An Iced-based polkit authentication agent.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

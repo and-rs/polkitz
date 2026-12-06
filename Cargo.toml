@@ -4,7 +4,7 @@ version = "0.3.3"
 authors = ["Vaskel"]
 edition = "2024"
 rust-version = "1.85"
-description = "Polkitz is a Polkit authentication agent written in GTK"
+description = "Polkitz is a Polkit authentication agent written with Iced"
 repository = "https://github.com/and-rs/polkitz"
 license = "Apache-2.0"
 
@@ -12,10 +12,8 @@ license = "Apache-2.0"
 etc-passwd = "0.2.0"
 eyre = "0.6.12"
 figment = { version = "0.10.18", features = ["toml"] }
-gtk4 = { version = "0.9.6", features = ["v4_10"] }
 iced = { version = "0.13.1", features = ["tokio"] }
 gettext-rs = { version = "0.7.0", features = ["gettext-system"] }
-relm4 = "0.9.1"
 serde = { version = "1.0.201", features = ["serde_derive"] }
 tokio = { version = "1.37.0", features = ["full"] }
 tracing = "0.1.40"

@@ -11,12 +11,12 @@
 
 ## GTK and Soteria leftovers
 
-- [ ] Remove `gtk4` and `relm4` from `Cargo.toml` and update `Cargo.lock`.
-- [ ] Replace GTK dependencies and `wrapGAppsHook4` in `package.nix` with Iced's build and runtime requirements.
-- [ ] Remove GTK dependencies from the development shell and `.github/workflows/lint.yml`.
-- [ ] Update the GTK descriptions in `Cargo.toml`, `flake.nix`, and `package.nix`.
+- [x] Remove `gtk4` and `relm4` from `Cargo.toml` and update `Cargo.lock`.
+- [ ] Verify Iced's build and runtime requirements in `package.nix` after removing GTK dependencies and `wrapGAppsHook4`.
+- [x] Remove GTK dependencies from the development shell and `.github/workflows/lint.yml`.
+- [x] Update the GTK descriptions in `Cargo.toml`, `flake.nix`, and `package.nix`.
 - [ ] Verify translations and locale selection work without GTK.
-- [ ] Preserve upstream license and attribution.
+- [x] Preserve upstream license and attribution.
 
 ## UI and configuration
 

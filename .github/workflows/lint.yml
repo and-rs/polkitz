@@ -20,7 +20,7 @@ jobs:
         name: "Install build dependencies"
         id: install-deps
         with:
-          packages: pkg-config libgtk-4-dev
+          packages: pkg-config
           version: 1.0
 
       - uses: dtolnay/rust-toolchain@stable
