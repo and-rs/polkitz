@@ -1,76 +1,48 @@
-use iced::widget::{button, column, container, pick_list, row, text, text_input};
-use iced::{Element, Length, Task};
+#[path = "../src/events.rs"]
+#[allow(dead_code)]
+mod events;
+#[path = "../src/ui.rs"]
+mod ui;
 
-#[derive(Default)]
-struct Preview {
-    password: String,
-    selected: Option<String>,
-    status: Option<String>,
-}
+use events::{AuthenticationAgentEvent, AuthenticationUserEvent};
+use tokio::sync::mpsc;
 
-#[derive(Debug, Clone)]
-enum Message {
-    PasswordChanged(String),
-    IdentitySelected(String),
-    Confirm,
-    Cancel,
-}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    gettextrs::setlocale(gettextrs::LocaleCategory::LcAll, "");
+    let locale_path = std::env::var("POLKITZ_LOCALEDIR")
+        .unwrap_or_else(|_| std::env!("POLKITZ_DEFAULT_LOCALE_DIR").into());
+    gettextrs::bindtextdomain("polkitz", locale_path)?;
+    gettextrs::textdomain("polkitz")?;
 
-fn update(state: &mut Preview, message: Message) -> Task<Message> {
-    match message {
-        Message::PasswordChanged(password) => state.password = password,
-        Message::IdentitySelected(identity) => state.selected = Some(identity),
-        Message::Confirm => {
-            state.password.clear();
-            state.status = Some("Preview only: no authentication was attempted.".into());
+    let (agent_sender, agent_receiver) = mpsc::channel(32);
+    let (user_sender, mut user_receiver) = mpsc::channel(32);
+    agent_sender.blocking_send(AuthenticationAgentEvent::Started {
+        cookie: "preview".into(),
+        message: "An application requires authorization.".into(),
+        names: vec!["Preview user".into(), "Another user".into()],
+    })?;
+
+    std::thread::spawn(move || {
+        while let Some(event) = user_receiver.blocking_recv() {
+            match event {
+                AuthenticationUserEvent::ProvidedPassword { ref cookie, .. } => {
+                    if agent_sender
+                        .blocking_send(AuthenticationAgentEvent::AuthorizationRetry {
+                            cookie: cookie.clone(),
+                            retry_message: Some(
+                                "Preview only: no authentication was attempted.".into(),
+                            ),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                AuthenticationUserEvent::Canceled { .. } => std::process::exit(0),
+            }
         }
-        Message::Cancel => return iced::exit(),
-    }
-    Task::none()
-}
+    });
 
-fn view(state: &Preview) -> Element<'_, Message> {
-    let identities = vec!["Preview user".to_string(), "Another user".to_string()];
-    let mut content = column![
-        text("Authentication Required").size(24),
-        text("An application requires authorization."),
-        pick_list(
-            identities,
-            state.selected.as_ref(),
-            Message::IdentitySelected
-        )
-        .placeholder("Choose a user"),
-        text_input("Password", &state.password)
-            .secure(true)
-            .on_input(Message::PasswordChanged)
-            .on_submit(Message::Confirm),
-        row![
-            button("Cancel").on_press(Message::Cancel),
-            button("Confirm").on_press(Message::Confirm),
-        ]
-        .spacing(12),
-    ]
-    .spacing(16)
-    .padding(24);
-    if let Some(status) = &state.status {
-        content = content.push(text(status));
-    }
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
-fn main() -> iced::Result {
-    iced::application("Polkitz Preview", update, view)
-        .window(iced::window::Settings {
-            size: iced::Size::new(450.0, 300.0),
-            resizable: false,
-            platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: "and_rs.polkitz".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .run()
+    ui::run(user_sender, agent_receiver)?;
+    Ok(())
 }

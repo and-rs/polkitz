@@ -21,7 +21,7 @@
 
 ## UI and configuration
 
-- [ ] Make `just preview` use the same UI as the live agent; currently it is a separate mock.
+- [x] Make `just preview` use the same UI as the live agent.
 - [ ] Verify keyboard focus, Enter, Escape, text wrapping, and accessibility.
 - [ ] Add configurable styling and theme reload without restarting the agent.
 - [ ] Check fixed-size dialog behavior and packaged runtime libraries on both machines.
