@@ -1,12 +1,11 @@
 [package]
-name = "soteria"
+name = "polkitz"
 version = "0.3.3"
 authors = ["Vaskel"]
 edition = "2024"
 rust-version = "1.85"
-description = "Soteria is a Polkit authentication agent written in GTK"
-readme = "README.md"
-repository = "https://github.com/imvaskel/soteria"
+description = "Polkitz is a Polkit authentication agent written in GTK"
+repository = "https://github.com/and-rs/polkitz"
 license = "Apache-2.0"
 
 [dependencies]

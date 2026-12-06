@@ -68,16 +68,16 @@ async fn main() -> Result<()> {
 
     gettextrs::setlocale(gettextrs::LocaleCategory::LcAll, "");
 
-    let locale_path = std::env::var("SOTERIA_LOCALEDIR")
-        .unwrap_or_else(|_| std::env!("SOTERIA_DEFAULT_LOCALE_DIR").into());
+    let locale_path = std::env::var("POLKITZ_LOCALEDIR")
+        .unwrap_or_else(|_| std::env!("POLKITZ_DEFAULT_LOCALE_DIR").into());
 
-    bindtextdomain("soteria", &locale_path)?;
-    textdomain("soteria")?;
+    bindtextdomain("polkitz", &locale_path)?;
+    textdomain("polkitz")?;
 
     let config_path = std::env::var("XDG_CONFIG_HOME")
         .or(std::env::var("HOME").map(|e| e + "/.config"))
         .context("Could not resolve configuration path")?;
-    let css_path = format!("{config_path}/soteria/style.css");
+    let css_path = format!("{config_path}/polkitz/style.css");
     let path = Path::new(&css_path);
 
     let config: SystemConfig = SystemConfig::from_file()?;
@@ -206,7 +206,7 @@ async fn main() -> Result<()> {
         }
     }));
 
-    let app = RelmApp::new("gay.vaskel.soteria");
+    let app = RelmApp::new("io.github.and_rs.polkitz");
     if path.is_file() {
         tracing::info!("loading css stylesheet from {}", css_path);
         relm4::set_global_css_from_file(path)

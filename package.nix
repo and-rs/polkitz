@@ -21,7 +21,6 @@ in
       fileset =
         difference (gitTracked ./.)
         (unions [
-          ./README.md
           (fileFilter (file: file.hasExt "nix") ./.)
         ]);
     };
@@ -54,9 +53,9 @@ in
 
     meta = {
       description = "Polkit authentication agent written in GTK designed to be used with any desktop environment";
-      homepage = "https://github.com/ImVaskel/soteria";
+      homepage = "https://github.com/and-rs/polkitz";
       license = lib.licenses.asl20;
-      mainProgram = "soteria";
+      mainProgram = "polkitz";
       maintainers = with lib.maintainers; [NotAShelf];
       inherit (polkit.meta) platforms;
     };

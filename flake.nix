@@ -21,15 +21,15 @@
       pkgs = nixpkgs.legacyPackages.${system};
       craneLib = crane.mkLib pkgs;
     in {
-      soteria = pkgs.callPackage ./package.nix {inherit craneLib;};
-      default = self.packages.${system}.soteria;
+      polkitz = pkgs.callPackage ./package.nix {inherit craneLib;};
+      default = self.packages.${system}.polkitz;
     });
 
     devShells = forEachSystem (system: let
       pkgs = nixpkgs.legacyPackages.${system};
       craneLib = crane.mkLib pkgs;
-      soteria = self.packages.${system}.default;
-      buildDeps = soteria.nativeBuildInputs ++ soteria.buildInputs;
+      polkitz = self.packages.${system}.default;
+      buildDeps = polkitz.nativeBuildInputs ++ polkitz.buildInputs;
     in {
       default = craneLib.devShell {
         packages =

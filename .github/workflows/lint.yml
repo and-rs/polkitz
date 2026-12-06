@@ -36,4 +36,7 @@ jobs:
         run: |
           cargo clippy --locked -- -Dwarnings
 
+      - name: "Run cargo test"
+        run: cargo test --locked
+
 

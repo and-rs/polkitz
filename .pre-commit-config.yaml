@@ -4,17 +4,15 @@ repos:
     - id: cargo-fmt
       name: cargo fmt
       description: Run cargo fmt
-      entry: cargo fmt
+      entry: cargo fmt --check
       language: system
       pass_filenames: false
       types:
         - rust
-      args:
-        - "--"
     - id: cargo-clippy
       name: cargo clippy
       description: Runs cargo clippy
-      entry: cargo clippy
+      entry: cargo clippy --locked
       language: system
       pass_filenames: false
       types:

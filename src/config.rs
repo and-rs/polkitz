@@ -19,7 +19,7 @@ impl SystemConfig {
         // Prioritize XDG_CONFIG_HOME (user config), defaulting to $HOME/.config
         let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME")
             .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config").into()));
-        let xdg_path = xdg_config_home.map(|c| Path::new(&c).join("soteria/config.toml"));
+        let xdg_path = xdg_config_home.map(|c| Path::new(&c).join("polkitz/config.toml"));
 
         if xdg_path.as_ref().is_some_and(|p| p.exists()) {
             let path = xdg_path.unwrap();
@@ -27,13 +27,13 @@ impl SystemConfig {
             tracing::info!("using configuration file found at {}", path.display());
         }
         // Prioritize configuration in local, as semantically that is the users config
-        else if Path::new("/usr/local/etc/soteria/config.toml").exists() {
-            fig = fig.merge(Toml::file_exact("/usr/local/etc/soteria/config.toml"));
-            tracing::info!("using configuration file found at /usr/local/etc/soteria/config.toml");
+        else if Path::new("/usr/local/etc/polkitz/config.toml").exists() {
+            fig = fig.merge(Toml::file_exact("/usr/local/etc/polkitz/config.toml"));
+            tracing::info!("using configuration file found at /usr/local/etc/polkitz/config.toml");
         // Try the configuration location of the distro
-        } else if Path::new("/etc/soteria/config.toml").exists() {
-            fig = fig.merge(Toml::file_exact("/etc/soteria/config.toml"));
-            tracing::info!("using configuration file found at /etc/soteria/config.toml");
+        } else if Path::new("/etc/polkitz/config.toml").exists() {
+            fig = fig.merge(Toml::file_exact("/etc/polkitz/config.toml"));
+            tracing::info!("using configuration file found at /etc/polkitz/config.toml");
         // Fall back to default
         } else {
             fig = fig.merge(Serialized::defaults(Self::default()));
